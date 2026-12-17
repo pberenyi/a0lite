@@ -5,6 +5,7 @@ An extension adds another API by adding a function to `APIS` and turning these m
 """
 
 import asyncio
+import contextlib
 import copy
 import functools
 import http.client
@@ -130,13 +131,21 @@ def calling() -> None:
 
 
 async def events(provider: Provider, path: str, body: dict):
-    """The events of a streamed `POST` as they come: the request runs in a thread that hands every event to the loop."""
+    """The events of a streamed `POST` as they come: the request runs in a thread that hands every event to the loop.
+
+    Cancelled, the response is closed, so the thread ends instead of reading on until the provider is done.
+    """
     loop, queue = asyncio.get_running_loop(), asyncio.Queue()
+    ended = threading.Event()
+    reading: list = []  # the response, once the thread has opened it
 
     def receive() -> None:
         try:
             with fetch(provider, path, body) as response:
+                reading.append(response)
                 for line in response:
+                    if ended.is_set():
+                        break
                     if line.startswith(b"data:") and line[5:].strip() != b"[DONE]":
                         loop.call_soon_threadsafe(queue.put_nowait, json.loads(line[5:]))
             last = None
@@ -145,10 +154,16 @@ async def events(provider: Provider, path: str, body: dict):
         loop.call_soon_threadsafe(queue.put_nowait, last)
 
     threading.Thread(target=receive, daemon=True).start()
-    while (event := await queue.get()) is not None:
-        if isinstance(event, Exception):
-            raise event
-        yield event
+    try:
+        while (event := await queue.get()) is not None:
+            if isinstance(event, Exception):
+                raise event
+            yield event
+    finally:
+        ended.set()
+        with contextlib.suppress(Exception):
+            if reading:
+                reading[0].close()  # a read in progress ends at once, where the timeout would hold the thread
 
 
 def plain(messages: list[dict]) -> list[dict]:

@@ -40,7 +40,7 @@ class Step:
 @dataclass
 class Tool:
     name: str
-    description: str
+    description: str | Callable[[], str]  # its text, or a function that reads it when the tools are sent
     parameters: dict[str, Any]  # JSON schema of the arguments
     run: Callable[..., Awaitable[str | Result]]  # receives the arguments as keywords
     _extras: dict[str, Any] = field(default_factory=dict)  # free space for extensions
@@ -52,7 +52,7 @@ def list_tools() -> dict[str, Tool]:
     return {}
 
 
-def tool(name: str, description: str, parameters: dict[str, Any]):
+def tool(name: str, description: str | Callable[[], str], parameters: dict[str, Any]):
     """Register the decorated `async fn(**arguments) -> str | Result` as a tool by extending list_tools."""
 
     def register(fn: Callable[..., Awaitable[str | Result]]) -> Callable[..., Awaitable[str | Result]]:
@@ -67,7 +67,7 @@ def tool(name: str, description: str, parameters: dict[str, Any]):
 def schemas() -> list[dict]:
     """The tools the way chat completions takes them in `tools`."""
     return [
-        {"type": "function", "function": {"name": t.name, "description": t.description, "parameters": t.parameters}}
+        {"type": "function", "function": {"name": t.name, "description": t.description() if callable(t.description) else t.description, "parameters": t.parameters}}
         for t in list_tools().values()
     ]
 

@@ -133,7 +133,7 @@ class PluginsTest(unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(commands.find("goal"))  # a built-in plugin that is off: no command, no prompt
         self.assertIsNotNone(commands.find("transcript"))
         self.assertEqual(config.load()["providers"]["codex"]["api"], "codex")  # a plugin brings its own preset
-        with self.assertRaises(StopIteration):
+        with self.assertRaises(LookupError):
             config.prompt("goal")
         self.assertNotIn("plugins.acme.off.extensions.ext", sys.modules)
         self.assertNotIn("hidden", skills.discover())

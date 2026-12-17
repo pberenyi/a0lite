@@ -12,7 +12,6 @@
 Within each kind the lower `order` runs first.
 """
 
-import asyncio
 import importlib
 import inspect
 import sys
@@ -91,7 +90,7 @@ def extensible(func: Callable) -> Callable:
             if call.result is UNSET:
                 try:
                     call.result = func(*call.args, **call.kwargs)
-                except Exception as e:
+                except BaseException as e:  # an interruption too: the extensions behind it see how the call ended
                     call.exception = e
             for _, ext in _after.get(target, ()):
                 ext(call)
@@ -114,7 +113,7 @@ def extensible(func: Callable) -> Callable:
             if call.result is UNSET:
                 try:
                     call.result = await func(*call.args, **call.kwargs)
-                except (Exception, asyncio.CancelledError) as e:  # an interruption too: what runs behind sees how the call ended
+                except BaseException as e:  # an interruption too: what runs behind sees how the call ended
                     call.exception = e
             for _, ext in _after.get(target, ()):
                 if inspect.isawaitable(pending := ext(call)):

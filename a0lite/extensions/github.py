@@ -39,15 +39,15 @@ def get(url: str) -> bytes:
         return reply.read()
 
 
-async def fetch(url: str, repo: str) -> bytes:
+async def fetch(url: str, repo: str, ask: bool = True) -> bytes:
     """What GitHub has at a URL. Where it finds nothing and no token is set, the user is asked for one: it may be private."""
     global token
     try:
         return await asyncio.to_thread(get, url)
     except urllib.error.HTTPError as e:
         e.close()
-        if e.code in (401, 404) and not token and not os.environ.get("GITHUB_TOKEN") and box.asking():
-            label = f"{repo} is not public. A GitHub token that reads it, used now and not kept"
+        if ask and e.code in (401, 404) and not token and not os.environ.get("GITHUB_TOKEN") and box.asking():
+            label = f"GitHub answered {e.code} for {repo}. A token that can read it, used now and not kept"
             if token := (await box.run(box.Box(label=label, secret=True)) or "").strip():
                 return await fetch(url, repo)
         hint = "no such repository or plugin.json, or it needs a token: GITHUB_TOKEN" if e.code in (401, 404) else e.reason
@@ -58,7 +58,7 @@ async def fetch(url: str, repo: str) -> bytes:
 async def manifest(call: Call) -> None:
     if found := repository(call.args[0]):
         repo, ref = found
-        call.result = json.loads(await fetch(f"{RAW}/{repo}/{ref or 'HEAD'}/plugin.json", repo))
+        call.result = json.loads(await fetch(f"{RAW}/{repo}/{ref or 'HEAD'}/plugin.json", repo, call.kwargs.get("ask", True)))
 
 
 @before("extensions.plugins.download")

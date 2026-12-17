@@ -72,9 +72,13 @@ async def summarize(instructions: str) -> None:
 async def fit(call: Call) -> None:
     """A message that would take the conversation past the limit: compact first, and refuse what still does not fit."""
     limit = limits()["limit"]
-    if agent.messages and size() + estimate([{"content": call.args[0]}]) >= limit:
+
+    def takes() -> int:
+        return size() + estimate([{"content": call.args[0]}])
+
+    if agent.messages and takes() >= limit:
         await compact()
-    if size() + estimate([{"content": call.args[0]}]) >= limit:
+    if takes() >= limit:
         raise RuntimeError(f"The message does not fit the context limit of {ui.number(limit)} tokens. See /context.")
 
 

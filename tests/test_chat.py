@@ -234,7 +234,7 @@ def probe(args):
                 await asyncio.sleep(0)
                 self.assertFalse(socket.exists() or server.is_serving())
                 self.assertTrue(watch.cancelled() and timer.cancelled())
-                shell.close.assert_called_once()
+                shell.kill.assert_called_once()
                 self.assertFalse(chat.tasks)
                 sent.assert_not_awaited()
 

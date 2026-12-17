@@ -46,9 +46,19 @@ def version(text: str) -> tuple[int, ...]:
 
 @extensible
 def satisfies(have: str, wanted: str) -> bool:
-    """Whether a version meets a requirement such as `>=1.2,<2`: comparisons joined by commas, a bare version is `>=`."""
-    clauses = [re.fullmatch(r"\s*(>=|<=|==|!=|>|<)?\s*(\d[\w.]*)\s*", c) for c in wanted.split(",") if c.strip() not in ("", "*")]
-    return all(found and COMPARE[found[1] or ">="](version(have), version(found[2])) for found in clauses)
+    """Whether a version meets a requirement such as `>=1.2,<2` or `1.2.*`: comparisons joined by commas, a bare version is `>=`."""
+
+    def meets(clause: str) -> bool:
+        found = re.fullmatch(r"\s*(>=|<=|==|!=|>|<)?\s*(\d[\w.*]*)\s*", clause)
+        if not found:
+            return False
+        compare, asked = found[1] or ">=", found[2]
+        if asked.endswith(".*"):  # a wildcard stands for the versions that begin with the numbers it names
+            equal = version(have)[: len(version(asked[:-2]))] == version(asked[:-2])
+            return not equal if compare == "!=" else equal
+        return COMPARE[compare](version(have), version(asked))
+
+    return all(meets(clause) for clause in wanted.split(",") if clause.strip() not in ("", "*"))
 
 
 def source(text: str) -> str:
@@ -158,8 +168,12 @@ async def choose() -> None:
 
 
 @extensible
-async def manifest(src: str) -> dict:
-    """The plugin.json of a plugin at its source, read without installing it. Each kind of source is an extension."""
+async def manifest(src: str, ask: bool = True) -> dict:
+    """The plugin.json of a plugin at its source, read without installing it. Each kind of source is an extension.
+
+    With `ask` a source the user did not name itself, a dependency, asks for nothing: where a token would be
+    needed it just fails, so no missing name can bring a question.
+    """
     raise LookupError(f"Unknown plugin source: {src}")
 
 
@@ -182,7 +196,7 @@ async def scan(src: str, wanted: str = "", depth: int = 0, rows: list[dict] | No
     have = installed(src)
     rows.append(row := {"source": src, "depth": depth, "name": slug(src), "meta": {}, "installed": have, "error": "", "warnings": []})
     try:
-        row["meta"] = meta = have.meta if have else await manifest(src)
+        row["meta"] = meta = have.meta if have else await manifest(src, ask=depth == 0)
     except Exception as e:
         row["error"] = str(e)
         return rows
@@ -227,6 +241,9 @@ async def place(src: str, name: str, known: str = "") -> str:
         target.parent.mkdir(parents=True, exist_ok=True)
         shutil.move(new, target)
     if (target / "install.py").is_file():  # the plugin's own setup, in this Python, with the installer's uv in reach
+        if known and box.asking() and await box.run(box.Box(label=f"install.py of {name} runs with your permissions. Run it?", choices=[("run", ""), ("skip", "")])) != "run":
+            ui.write(f"install.py of {name} skipped")
+            return revision
         env = {**os.environ, "PATH": f"{paths.HOME / 'bin'}{os.pathsep}{os.environ.get('PATH', '')}"}
         script = [sys.executable, "install.py"]
         ran = await asyncio.to_thread(subprocess.run, script, cwd=target, env=env, stdin=subprocess.DEVNULL, capture_output=True, text=True)
