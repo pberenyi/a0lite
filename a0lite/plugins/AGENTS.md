@@ -22,7 +22,7 @@ The contract every plugin follows, and the plugins bundled with A0 Lite. A plugi
 
 - A requirement is comparisons joined by commas (`>=`, `<=`, `==`, `!=`, `>`, `<`); a bare version means `>=`, an empty one or `*` anything. A requirement that is not met is a warning to the user and never stops an install or a start.
 - `extensions/*.py` is loaded at boot under the rules in [../extensions/AGENTS.md](../extensions/AGENTS.md), after the `extensions/` folders of the config roots, the plugins in alphabetical order. `skills/<name>/SKILL.md` is a skill and `prompts/<name>.md` a prompt the plugin brings; a config root's skill or prompt of the same name replaces it. Any other folder is the plugin's own code, imported absolutely (`import plugins.author.repo.helpers.crypto`) or relatively (`from ..helpers import crypto`). An `__init__.py` in the plugin's folder is not run.
-- `install.py`, when the plugin has one, is run once after it is installed or updated: with A0 Lite's Python, in the plugin's folder, without a terminal. That is where a plugin installs what it needs; nothing of it enters this repository's `pyproject.toml`. The environment A0 Lite runs in is made by uv and has no pip, and the uv of the installer is on `PATH` for the script:
+- `install.py`, when the plugin has one, is run once after it is installed or updated: with A0 Lite's Python, in the plugin's folder, without a terminal. On an update it runs only once the user agrees to it, where one can be asked. That is where a plugin installs what it needs; nothing of it enters this repository's `pyproject.toml`. The environment A0 Lite runs in is made by uv and has no pip, and the uv of the installer is on `PATH` for the script:
 
 ```python
 import subprocess, sys

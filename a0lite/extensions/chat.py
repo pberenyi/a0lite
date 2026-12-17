@@ -219,7 +219,15 @@ def old(days: int) -> list[Path]:
     """The folders of the chats nothing was written to for this many days, without the chat that is open here."""
     before = time.time() - days * 86400
     folders = [folder for folder in (paths.HOME / "chats").glob("*") if folder.is_dir() and folder.name != meta.get("id")]
-    return [folder for folder in folders if max(file.stat().st_mtime for file in (folder, *folder.iterdir())) < before]
+    found = []
+    for folder in folders:
+        try:
+            latest = max(file.stat().st_mtime for file in (folder, *folder.iterdir()))
+        except OSError:  # gone or unreadable meanwhile, as when another process cleans up: not ours to delete
+            continue
+        if latest < before:
+            found.append(folder)
+    return found
 
 
 @after("extensions.commands.cleanup")
@@ -227,7 +235,7 @@ def cleanup(call: Call) -> None:
     """A cleanup deletes the old chats, each with all its folder holds."""
     found = old(call.args[0])
     for folder in found:
-        shutil.rmtree(folder)
+        shutil.rmtree(folder, ignore_errors=True)
     ui.write(f"Chats deleted: {len(found)}")
 
 

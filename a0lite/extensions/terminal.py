@@ -66,6 +66,7 @@ class Shell:
         self.busy, self.status, self.code = True, "0", None  # the first prompt ends the start
         self.turn = asyncio.Lock()  # calls to one shell take turns, in the order they came
         self.started = False  # whether its first prompt was waited for
+        self.exported = True  # whether the marker still sits in the environment, for every command to see
         self.background = False  # whether the agent was promised a message when what runs here ends
         self.command, self.since = "", 0.0  # what was last run here, and when it started
         argv, env = spawn(marker)
@@ -117,7 +118,7 @@ class Shell:
             self.code = os.waitstatus_to_exitcode(status) if pid else None
         return self.code
 
-    def close(self) -> None:
+    async def close(self) -> None:
         """End the shell: it is asked to hang up, which it passes on to what it started, then killed. A shell that
         waits for a command ends without telling it, so what runs in the foreground is told here, once the shell is
         gone and cannot go on with the rest of the script."""
@@ -129,11 +130,24 @@ class Shell:
                 if self.exited() is not None:
                     break
                 os.kill(self.pid, sign)
-                time.sleep(0.05)
+                await asyncio.sleep(0.05)  # not time.sleep: the session goes on while the shell dies
+        self.hang(job)
+
+    def kill(self) -> None:
+        """End the shell at once, without waiting for it, where waiting changes nothing: the chat is over."""
+        job = None
+        with contextlib.suppress(OSError):
+            job = os.tcgetpgrp(self.master)
+        os.kill(self.pid, signal.SIGKILL)
+        self.hang(job)
+
+    def hang(self, job: int | None = None) -> None:
+        """Tell what runs in the foreground, and take the terminal apart."""
         with contextlib.suppress(OSError):
             job and os.killpg(job, signal.SIGHUP)
-        self.loop.remove_reader(self.master)
-        os.close(self.master)
+        with contextlib.suppress(OSError):
+            self.loop.remove_reader(self.master)
+            os.close(self.master)
         self.script.unlink(missing_ok=True)
 
 
@@ -214,14 +228,14 @@ def syntax(call: Call) -> None:
         call.result = colored(text)
 
 
-@tool("terminal", config.prompt("terminal"), PARAMETERS)
+@tool("terminal", lambda: config.prompt("terminal"), PARAMETERS)
 async def terminal(command: str = "", input: str = "", reset: bool = False, session: int = 0, background: bool = False) -> str | Result:
     session = int(str(session))
-    reset = str(reset).lower() == "true"
-    background = str(background).lower() == "true"
+    reset = str(reset).lower() in ("true", "1", "yes")
+    background = str(background).lower() in ("true", "1", "yes")
     shell = shells.get(session)
     if shell and (reset or shell.exited() is not None):
-        shell.close()
+        await shell.close()
         shell = None
     if not shell:
         shell = shells[session] = Shell()
@@ -240,7 +254,8 @@ async def call(shell: Shell, command: str, input: str, reset: bool, background: 
     if command and shell.busy:
         return Result("[A command is still running in this session: answer it with `input` alone, wait for it by calling without arguments, or reset.]", False)
     if command:
-        shell.script.write_text(command + "\n", encoding="utf-8")
+        shell.script.write_text("export -n PS1\n" * shell.exported + command + "\n", encoding="utf-8")  # after the first command no command sees the marker, which names the prompt
+        shell.exported = False
         shell.send(f". {shlex.quote(str(shell.script))}\n")  # typed as one short line, whatever the command holds
     elif input:
         shell.send(input.removesuffix("\\n").removesuffix("\n") + "\n")  # "\n" is Enter alone, also when a model writes the two characters
@@ -305,7 +320,7 @@ def terminals(args: str) -> None:
     if verb != "kill" or not ended:
         raise ValueError("Give a session that runs a command: terminals kill <session>|all")
     for number in ended:
-        shells.pop(number).close()
+        shells.pop(number).kill()
     agent.note(f"/terminals {args}", f"Ended terminal session{'s' * (len(ended) > 1)} {', '.join(map(str, ended))}")
     box.refresh()
 
@@ -314,4 +329,5 @@ def terminals(args: str) -> None:
 def close(call=None) -> None:
     """Shells end with the chat they belong to, and with the process."""
     while shells:
-        shells.popitem()[1].close()
+        _, shell = shells.popitem()
+        shell.kill()

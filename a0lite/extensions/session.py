@@ -91,6 +91,8 @@ async def receive(message: dict, reply: Callable[[dict], None]) -> None:
     output: list[str] = []
     captured.set(output)
     try:
+        if not isinstance(message.get("command"), str):
+            raise ValueError("A message without a `command` needs a `type` that an extension takes")
         code = await commands.run(message["command"])
     except Exception as e:
         output.append(f"Error: {e}\n")
@@ -105,7 +107,14 @@ async def answer(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> 
     connections.add(writer)
     try:
         while (line := await reader.readline()) and not writer.is_closing():
-            handling.add(task := chat.start(receive(json.loads(line), lambda message: writer.write(chat.line(message).encode()))))
+            try:
+                message = json.loads(line)
+                if not isinstance(message, dict):
+                    raise ValueError("Expected a JSON object")
+            except ValueError as e:  # one broken line ends no connection: the rest goes on
+                writer.write(chat.line({"output": f"Error: {e}\n", "code": 1}).encode())
+                continue
+            handling.add(task := chat.start(receive(message, lambda message: writer.write(chat.line(message).encode()))))
             task.add_done_callback(handling.discard)
         await asyncio.gather(*handling, return_exceptions=True)  # what is still answered when the other side is done sending
     except ConnectionError:  # the other side is gone before its answer, as when a command ended the shell it was sent from

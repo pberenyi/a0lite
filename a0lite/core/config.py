@@ -7,6 +7,7 @@ import copy
 import fcntl
 import json
 import os
+import re
 import tempfile
 from contextlib import contextmanager
 from pathlib import Path
@@ -42,9 +43,17 @@ def closest() -> Path:
 
 
 def variable(line: str) -> tuple[str, str]:
-    """Name and value of a .env line such as `NAME=value` or `export NAME="value"`; an empty name for any other."""
+    """Name and value of a .env line such as `NAME=value`, `export NAME="value"` or `NAME=value # comment`; an empty name for any other."""
     name, equals, value = line.strip().removeprefix("export ").partition("=")
-    return (name.strip(), value.strip().strip("\"'")) if equals and not name.startswith("#") else ("", "")
+    if not equals or name.strip().startswith("#"):
+        return "", ""
+    value = value.strip()
+    if len(value) >= 2 and value[0] == value[-1] and value[0] in "\"'":
+        return name.strip(), value[1:-1]  # quoted: a # inside stays
+    value = value.split(" #", 1)[0].strip()
+    if len(value) >= 2 and value[0] == value[-1] and value[0] in "\"'":
+        value = value[1:-1]
+    return name.strip(), value
 
 
 @contextmanager
@@ -164,9 +173,10 @@ def set_env(name: str, value: str) -> None:
     with locked():
         kept = []
         if file.exists():
-            file.chmod(0o600)
             kept = [line for line in file.read_text(encoding="utf-8").splitlines() if variable(line)[0] != name]
-        write(file, "\n".join([*kept, f"{name}={value}"]) + "\n")
+        line = value if re.fullmatch(r"[^\s\"'#]+", value) else f'"{value}"'  # quoted, a value with spaces or a # survives
+        write(file, "\n".join([*kept, f"{name}={line}"]) + "\n")
+        file.chmod(0o600)
 
 
 @extensible
@@ -175,7 +185,9 @@ def prompt(name: str) -> str:
     from core import plugins  # here, as it is built on this module
 
     folders = [*(root / "prompts" for root in paths.roots()), *plugins.folders("prompts")]
-    file = next(file for folder in folders if (file := folder / f"{name}.md").is_file())
+    file = next((file for folder in folders if (file := folder / f"{name}.md").is_file()), None)
+    if file is None:
+        raise LookupError(f"No prompt {name!r} in the prompts/ of any config root or loaded plugin")
     return file.read_text(encoding="utf-8").strip()
 
 
